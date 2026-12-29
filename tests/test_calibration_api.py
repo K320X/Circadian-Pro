@@ -606,6 +606,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(panel["frontend_url_path"], "circadian-pro-calibration")
         self.assertEqual(panel["sidebar_title"], "Circadian Pro")
         self.assertEqual(panel["config_panel_domain"], "circadian_pro")
+        self.assertTrue(self.api.owns_sidebar_panel(self.hass))
         self.assertTrue(panel["require_admin"])
         self.assertRegex(panel["module_url"], r"^/circadian_pro_static/calibration-panel-[0-9a-f]{16}\.js$")
         fingerprint = panel["module_url"].removeprefix("/circadian_pro_static/calibration-panel-").removesuffix(".js")
@@ -661,6 +662,7 @@ class ApiTests(unittest.TestCase):
         self.hass.data["frontend_panels"] = {"circadian-pro-calibration": existing}
         immediate(self.api.async_setup_frontend(self.hass))
         self.assertIs(self.hass.data["frontend_panels"]["circadian-pro-calibration"], existing)
+        self.assertFalse(self.api.owns_sidebar_panel(self.hass))
         self.assertEqual(self.panel_custom.calls, [])
 
     def test_real_integration_setup_hook_registers_api_and_panel(self):

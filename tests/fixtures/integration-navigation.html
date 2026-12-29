@@ -19,7 +19,9 @@
     .toolbar-end { margin-left:auto; display:flex; gap:12px; }
     svg { width:24px; height:24px; display:block; fill:currentColor; }
     .container { max-width:1064px; padding:32px; margin:auto; }
-    .header { display:flex; align-items:center; justify-content:space-between; gap:24px; margin-bottom:24px; }
+    .header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:24px; margin-bottom:24px; }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .actions a { display:inline-flex; align-items:center; border-radius:24px; font-size:14px; padding:10px 16px; border:1px solid #009bc0; color:#64d7ff; text-decoration:none; }
     .identity { display:flex; align-items:center; gap:24px; min-width:0; }
     .logo { width:80px; height:80px; object-fit:contain; flex:none; }
     h1 { font-size:32px; line-height:40px; margin:0 0 4px; font-weight:700; }
@@ -37,7 +39,6 @@
     .entry { background:#0e1720; border:1px solid #1f2933; border-radius:20px; margin:0 0 12px; overflow:hidden; }
     .entry-heading { display:flex; align-items:center; min-height:72px; padding:8px 16px; gap:10px; }
     .entry-title { font-size:14px; line-height:20px; margin:0; flex:1; min-width:0; overflow-wrap:anywhere; }
-    .entry.anchor .entry-title { padding-left:0; }
     .collapse,.gear { border:0; padding:10px; background:transparent; color:#929ba3; width:44px; height:44px; flex:none; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; text-decoration:none; }
     .collapse:hover,.gear:hover { background:#26303a; color:#e7edf3; }
     .collapse svg { width:20px; height:20px; transition:transform .15s ease; }
@@ -73,9 +74,7 @@
       .sub { gap:3px 12px; font-size:12px; }
       .custom svg { width:18px; height:18px; }
       .counts { font-size:12px; }
-      .header>.primary { margin-left:72px; }
       .entry-heading { gap:4px; padding:8px 10px; min-height:64px; }
-      .entry.anchor .entry-title { padding-left:10px; }
       .device { min-height:70px; padding:12px 16px 12px 28px; gap:12px; }
       .device-end { gap:12px; }
       .device-end .edit { padding-left:12px; }
@@ -103,11 +102,14 @@
         <img class="logo" src="../../custom_components/circadian_pro/brand/icon.png" alt="">
         <div>
           <h1>Circadian Pro</h1>
-          <div class="sub"><span>Versión 0.21.28</span><span class="custom"><svg aria-hidden="true"><use href="#package"/></svg>Integración personalizada</span></div>
+          <div class="sub"><span>Versión 0.21.33</span><span class="custom"><svg aria-hidden="true"><use href="#package"/></svg>Integración personalizada</span></div>
           <div class="counts">3 servicios · 12 entidades</div>
         </div>
       </div>
-      <button class="primary" id="add-entry" type="button">Añadir entrada</button>
+      <div class="actions">
+        <a href="calibration-panel.html?lang=es&amp;showcase=1&amp;integration_preview=1">Configuración de Circadian Pro</a>
+        <button class="primary" id="add-entry" type="button">Añadir entrada</button>
+      </div>
     </div>
     <div class="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m15 15 5 5" stroke="currentColor" stroke-width="1.8"/></svg>
@@ -118,14 +120,14 @@
     <p id="empty" class="empty" role="status" hidden>No se encontraron entradas.</p>
   </main>
   <dialog id="add-dialog" aria-labelledby="dialog-title">
-    <h2 id="dialog-title">Crear o duplicar</h2>
-    <p>Crea un nuevo perfil o duplica uno existente.</p>
+    <h2 id="dialog-title">Crear o duplicar un perfil</h2>
+    <p>Selecciona «Nuevo perfil» para empezar de cero o el nombre de un perfil existente para duplicar sus ajustes.</p>
     <label for="entry-action">Acción</label>
     <select id="entry-action">
-      <option value="new">Create new instance</option>
-      <option value="local-profile-b">Duplicate 'Dormitorio'</option>
-      <option value="local-profile-c">Duplicate 'Rincón de lectura'</option>
-      <option value="local-profile-a">Duplicate 'Salón'</option>
+      <option value="new">Nuevo perfil</option>
+      <option value="local-profile-b">Dormitorio</option>
+      <option value="local-profile-c">Rincón de lectura</option>
+      <option value="local-profile-a">Salón</option>
     </select>
     <div class="dialog-actions">
       <button id="close-dialog" type="button" autofocus>Cerrar</button>
@@ -133,7 +135,6 @@
   </dialog>
   <script type="module">
     const profiles = [
-      {id:'local-panel', title:'Circadian Pro'},
       {id:'local-profile-b', title:'Dormitorio', room:'Dormitorio'},
       {id:'local-profile-c', title:'Rincón de lectura', room:'Salón'},
       {id:'local-profile-a', title:'Salón', room:'Salón'},
@@ -141,18 +142,17 @@
     const icon = (name) => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
     const entries = document.querySelector('#entries');
     for (const profile of profiles) {
-      const anchor = profile.id === 'local-panel';
       const entry = document.createElement('section');
-      entry.className = `entry${anchor ? ' anchor' : ''}`;
+      entry.className = 'entry';
       entry.dataset.search = profile.title.toLocaleLowerCase('es');
       entry.innerHTML = `
         <div class="entry-heading">
-          ${anchor ? '' : `<button class="collapse" type="button" aria-expanded="true" aria-controls="details-${profile.id}" aria-label="Contraer ${profile.title}">${icon('chevron')}</button>`}
+          <button class="collapse" type="button" aria-expanded="true" aria-controls="details-${profile.id}" aria-label="Contraer ${profile.title}">${icon('chevron')}</button>
           <h3 class="entry-title">${profile.title}</h3>
           <a class="gear" href="calibration-panel.html?lang=es&amp;showcase=1&amp;integration_preview=1&amp;config_entry=${profile.id}" aria-label="Configurar ${profile.title}" title="Abrir ${profile.title} en Circadian Pro">${icon('cog')}</a>
           <span class="menu-decoration" aria-hidden="true">${icon('dots')}</span>
         </div>
-        ${anchor ? '' : `<div class="device" id="details-${profile.id}">${icon('device')}<div class="device-label">${profile.title}<div class="device-meta">${profile.room} · 4 entidades</div></div><div class="device-end" aria-hidden="true">${icon('next')}<span class="edit">${icon('pencil')}</span>${icon('dots')}</div></div>`}
+        <div class="device" id="details-${profile.id}">${icon('device')}<div class="device-label">${profile.title}<div class="device-meta">${profile.room} · 4 entidades</div></div><div class="device-end" aria-hidden="true">${icon('next')}<span class="edit">${icon('pencil')}</span>${icon('dots')}</div></div>
       `;
       entry.querySelector('.collapse')?.addEventListener('click', (event) => {
         const collapsed = entry.classList.toggle('collapsed');

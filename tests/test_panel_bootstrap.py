@@ -243,6 +243,7 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         ns = self.ns = flow_fixtures.production_namespace()
         ns.update({
             "asyncio": asyncio, "re": re, "callback": lambda f: f,
+            "owns_sidebar_panel": lambda hass: True,
             "_TRACKER": "tracker", "SOURCE_USER": "user", "SOURCE_SYSTEM": "system",
             "SOURCE_IGNORE": "ignore", "SOURCE_IMPORT": "import",
             "er": registry("entities"), "dr": registry("devices"),
@@ -337,6 +338,11 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.issues.clear()
         self.hass.data["circadian_pro"].clear()
         await self.hass.data["tracker"].retire()
+        self.assertEqual(self.removed, [])
+
+    async def test_does_not_remove_placeholder_when_a_dashboard_owns_the_panel_path(self):
+        self.ns["owns_sidebar_panel"] = lambda hass: False
+        await self.start(panel_entry(), profile_entry())
         self.assertEqual(self.removed, [])
 
     async def test_failed_or_reloading_profile_cannot_retire_anchor_until_success(self):

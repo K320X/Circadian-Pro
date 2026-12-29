@@ -23,7 +23,8 @@ DOMAIN = "circadian_pro"
 PANEL = "circadian-pro-calibration"
 PHASES = (
     ("legacy", "upgrade", "rollback", "upgrade"),
-    ("activate", "create", "disable", "enable", "remove", "uninstall", "verify"),
+    ("activate", "create", "disable", "enable", "parallel", "remove", "uninstall", "verify"),
+    ("custom", "preserved"),
     ("yaml", "yaml_restart", "yaml_removed"),
 )
 LEGACY = {"legacy", "rollback"}
@@ -32,13 +33,14 @@ LEGACY = {"legacy", "rollback"}
 class CheckLogs(logging.Handler):
     """Treat errors reported by HA in background jobs as test failures."""
 
-    def __init__(self):
+    def __init__(self, legacy):
         super().__init__(logging.WARNING)
+        self.legacy = legacy
         self.failures = []
 
     def emit(self, record):
         if record.levelno >= logging.ERROR or (
-            step not in LEGACY and DOMAIN in record.getMessage() and "deprecated" in record.getMessage().lower()
+            not self.legacy and DOMAIN in record.getMessage() and "deprecated" in record.getMessage().lower()
         ):
             self.failures.append(record.getMessage())
 
@@ -81,7 +83,7 @@ async def phase(hass, name, baseline):
         assert not entries() and DOMAIN not in manager.async_domains()
         assert PANEL not in hass.data.get(frontend.DATA_PANELS, {})
         return
-    if name in ("activate", "legacy"):
+    if name in ("activate", "legacy", "custom"):
         assert not entries()
         source = "system" if name == "legacy" else "user"
         result = await manager.flow.async_init(DOMAIN, context={"source": source})
@@ -91,7 +93,19 @@ async def phase(hass, name, baseline):
         if name == "activate":
             assert entries() == [panel_entry()]
             return
+        if name == "custom":
+            manager.async_update_entry(panel_entry(), title="Control panel", pref_disable_polling=True)
+            result = await manager.flow.async_init(DOMAIN, context={"source": "user"})
+            result = await manager.flow.async_configure(result["flow_id"], {"name": "Circadian Pro"})
+            assert result["type"] == "create_entry", result
+            await hass.async_block_till_done()
+            assert len(entries()) == 2 and panel_entry().title == "Control panel"
+            return snapshot(hass)
     sidebar()
+    if name == "preserved":
+        assert panel_entry().title == "Control panel" and panel_entry().pref_disable_polling
+        assert snapshot(hass) == baseline and len(entries()) == 2
+        return
     if name in ("yaml", "yaml_restart", "yaml_removed"):
         if name == "yaml_removed":
             assert entries() == [panel_entry()]
@@ -151,6 +165,18 @@ async def phase(hass, name, baseline):
             await hass.async_block_till_done()
             assert manager.async_get_entry(anchor.entry_id) is None
         assert snapshot(hass) == baseline and len(entries()) == 4
+    elif name == "parallel":
+        assert snapshot(hass) == baseline and len(entries()) == 4
+        for disabled in (ConfigEntryDisabler.USER, None):
+            assert all(await asyncio.gather(*(
+                manager.async_set_disabled_by(key, disabled) for key in baseline
+            )))
+            await hass.async_block_till_done()
+            if disabled:
+                assert len(entries()) == 5
+                panel_entry()
+            else:
+                assert snapshot(hass) == baseline and len(entries()) == 4
     elif name == "remove":
         assert snapshot(hass) == baseline and len(entries()) == 4
         for key in list(baseline):
@@ -205,9 +231,9 @@ if __name__ == "__main__":
                     link.unlink()
     else:
         logging.basicConfig(level=logging.WARNING)
-        checks = CheckLogs()
-        logging.getLogger().addHandler(checks)
         directory, step = Path(sys.argv[2]), sys.argv[3]
+        checks = CheckLogs(step in LEGACY)
+        logging.getLogger().addHandler(checks)
         path = directory / "profiles.json"
         result = asyncio.run(run(directory, step, json.loads(path.read_text()) if path.exists() else {}))
         assert not checks.failures, checks.failures

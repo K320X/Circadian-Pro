@@ -15,9 +15,9 @@ Circadian Pro automatically adjusts the brightness and color temperature of your
 
 It supports multiple independent instances, manual-control detection, automatic sleep mode, calibrated RGB/RGBW/RGB+CCT lighting and several brightness-transition profiles.
 
-**Current stable version:** `0.21.32`
+**Current stable version:** `0.21.33`
 
-**Available in the HACS default catalog.** Search for **Circadian Pro** to install it. Version 0.21.32 updates the installation and upgrade guide following [catalog approval](https://github.com/hacs/default/pull/11948); lighting behavior and the complete English/Spanish interface are unchanged from 0.21.31. See the [release notes](docs/release-0.21.32.md).
+**Available in the [HACS default catalog](https://github.com/hacs/default/pull/11948).** Search for **Circadian Pro** to install it. Version 0.21.33 removes the redundant, empty sidebar entry once a lighting profile has loaded. See the [release notes](docs/release-0.21.33.md).
 
 [Installation](#installation) · [Instalación en español](#instalación-en-español) · [Updating](#updating) · [Screenshots](#screenshots)
 
@@ -141,6 +141,8 @@ Si tu versión de Home Assistant usa HACS independiente y aún no lo tienes inst
 
 El panel lateral aparece automáticamente para administradores después de añadir la integración. No necesitas YAML ni crear un enlace manual. Los siguientes perfiles se añaden desde **Nuevo perfil** en el propio panel.
 
+En **Dispositivos y servicios**, pulsa **Configuración de Circadian Pro** para ver todos los perfiles o la rueda de un perfil para editarlo. La tarjeta auxiliar vacía desaparece al cargar el primer perfil. Si desactivas o eliminas la última entrada de perfil habilitada, vuelve a aparecer para conservar el acceso tras reiniciar. Apagar un interruptor de iluminación no afecta a la lista. Las tarjetas auxiliares personalizadas se conservan.
+
 **Si no aparece en HACS:** la incorporación al catálogo puede tardar hasta ocho horas en propagarse. Como alternativa, abre **HACS → ⋮ → Repositorios personalizados**, añade `https://github.com/K320X/Circadian-Pro` con tipo **Integración**, y continúa desde el paso de descarga. Es el mismo proyecto y recibe las mismas versiones.
 
 **Instalación manual:** descarga el archivo `circadian_pro.zip` de la [última publicación](https://github.com/K320X/Circadian-Pro/releases/latest), descomprímelo y copia su carpeta `circadian_pro` en `/config/custom_components/`. Reinicia Home Assistant y continúa desde **Añadir integración**. La ruta final del manifiesto debe ser `/config/custom_components/circadian_pro/manifest.json`.
@@ -173,7 +175,7 @@ Profiles and calibrations are stored in Home Assistant's configuration. Updating
 ### Panel missing or showing an older version?
 
 - **No sidebar entry:** sign in as an administrator and check that Circadian Pro has been added under **Settings → Devices & services**. Downloading the files alone is not enough with standalone HACS.
-- **A separate Circadian Pro entry appears alongside your profiles:** this entry keeps the sidebar panel available, even when there are no lighting profiles. It does not create lights or switches and should be kept.
+- **A separate Circadian Pro entry appears:** this keeps the sidebar available across restarts without enabled profiles. It creates no switches. Once a profile loads, the untouched placeholder is removed. Renamed or customized entries, linked devices, pending repairs and ambiguous entries are protected. Switching a light or a profile switch off does not disable its configuration entry.
 - **Old interface after an update:** complete the required restart, then reload the frontend as described below.
 
 Each panel script and its custom element now have identities based on the script's contents, so Home Assistant can load the updated interface without reusing an older panel implementation. If a view still shows the old interface after updating, reload the Home Assistant frontend. In the iOS Companion app, a persistent old view can be refreshed from **Settings → Companion App → Debugging → Clear web view cache** (called **Reset frontend cache** in older versions), followed by closing and reopening the app.
@@ -196,7 +198,9 @@ General settings are grouped into adaptation timing, brightness and temperature,
 
 The sidebar uses a sun-and-moon icon. The profile-list header has a **Go to integration** shortcut to Circadian Pro's native Home Assistant page, where profile devices, switches and entity IDs are available. While editing, the header retains **Close without saving**. On narrow screens, the panel header provides a button to open Home Assistant's sidebar; it stays hidden on desktop. Primary buttons use the theme's background color for readable text in both light and dark themes.
 
-On the native integration page, the settings button for a loaded profile opens that profile directly in the Circadian Pro panel. The settings button on the separate **Circadian Pro** panel entry opens the profile list. A link to an unavailable or deleted profile also returns to the list. Switching profiles through these links closes the previous wizard without saving its draft and stops any active light preview before opening the next profile. Home Assistant's **Add entry** button and the separate panel entry remain in place.
+On the integration page, use the configuration button at the top to open the full profile list. The settings button on a loaded profile opens that profile directly. A link to an unavailable or deleted profile returns to the list. Switching profiles closes the previous wizard without saving its draft and stops any active light preview. Home Assistant continues to manage **Add entry** and each entry's menu.
+
+If you delete or disable the last enabled profile, Circadian Pro restores a removable sidebar entry. This placeholder gets a new configuration entry ID. Use the sidebar path `/circadian-pro-calibration` for bookmarks. Lighting profiles keep their own IDs. To uninstall, remove all remaining profiles and then delete the empty sidebar entry. Explicitly deleting that entry leaves it deleted.
 
 The preview checkbox is disabled by default. Checking it applies the draft immediately; adjusting RGB or white controls while it is checked updates the lights without saving. Unchecking it stops the preview and restores the previous state.
 
@@ -308,7 +312,7 @@ python -m unittest discover -s tests -p 'test_*.py'
 node --test tests/*.mjs
 ```
 
-GitHub Actions runs the same checks on Python 3.12 and 3.14 for pushes and pull requests. HACS and Hassfest workflows separately check distribution metadata and Home Assistant integration structure. The regression tests execute production logic with Home Assistant I/O doubles; they complement live validation and do not replace testing with real light integrations.
+GitHub Actions runs the same checks on Python 3.12 and 3.14 for pushes and pull requests. HACS and Hassfest validate distribution metadata and integration structure. The [panel lifecycle workflow](.github/workflows/panel-lifecycle.yml) also runs isolated Home Assistant Core installations with synthetic profiles, saved configuration and real switch registries. It covers upgrades, rollback and restarts without connecting to physical lights.
 
 Follow the [release procedure](docs/releasing.md) to keep the installed version, GitHub `main`, version tag and downloadable ZIP aligned after each completed update.
 

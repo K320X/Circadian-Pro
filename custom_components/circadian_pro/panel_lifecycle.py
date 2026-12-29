@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.start import async_at_started
 
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_PANEL, is_panel_entry
+from .frontend import owns_sidebar_panel
 
 _LOGGER = logging.getLogger(__name__)
 _TRACKER = f"{DOMAIN}_panel_lifecycle"
@@ -58,13 +59,7 @@ class _PanelLifecycle:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.lock = asyncio.Lock()
-        self.enabled = {
-            entry.entry_id
-            for entry in hass.config_entries.async_entries(
-                DOMAIN, include_ignore=False, include_disabled=False,
-            )
-            if not is_panel_entry(entry)
-        }
+        self.enabled: set[str] = set()
         self.pending = False
 
     @callback
@@ -97,7 +92,7 @@ class _PanelLifecycle:
         try:
             async with self.lock:
                 self.pending = False
-                if self.hass.is_stopping:
+                if self.hass.is_stopping or not owns_sidebar_panel(self.hass):
                     return
                 entries = self.hass.config_entries.async_entries(DOMAIN)
                 panels = [entry for entry in entries if is_panel_entry(entry)]
@@ -144,6 +139,14 @@ def async_track_panel(hass: HomeAssistant) -> None:
 
     @callback
     def started(hass: HomeAssistant) -> None:
+        # Include profiles added by import flows during Home Assistant startup.
+        tracker.enabled = {
+            entry.entry_id
+            for entry in hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False, include_disabled=False,
+            )
+            if not is_panel_entry(entry)
+        }
         async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, tracker.changed)
         hass.async_create_task(tracker.retire(), "Circadian Pro check sidebar", eager_start=False)
 

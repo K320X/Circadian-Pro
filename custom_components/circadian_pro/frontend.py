@@ -435,4 +435,11 @@ async def async_setup_frontend(hass: Any) -> None:
                     module_url=data["module_url"], require_admin=True,
                     config_panel_domain=DOMAIN,
                 )
+                data["owned_panel"] = hass.data[frontend.DATA_PANELS][PANEL_PATH]
             data["panel_registered"] = True
+
+
+def owns_sidebar_panel(hass: Any) -> bool:
+    """A user dashboard occupying the route must never trigger a migration."""
+    owned = hass.data.get(FRONTEND_DATA, {}).get("owned_panel")
+    return owned is not None and hass.data.get(frontend.DATA_PANELS, {}).get(PANEL_PATH) is owned
