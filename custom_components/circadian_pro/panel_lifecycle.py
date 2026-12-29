@@ -7,6 +7,7 @@ import re
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     SOURCE_IGNORE,
+    SOURCE_IMPORT,
     SOURCE_SYSTEM,
     SOURCE_USER,
     ConfigEntry,
@@ -14,7 +15,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.start import async_at_started
 
@@ -29,6 +30,7 @@ def _pristine_panel(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return (
         entry.domain == DOMAIN
         and entry.data == {CONF_ENTRY_TYPE: ENTRY_TYPE_PANEL}
+        and (entry.version, entry.minor_version) == (1, 1)
         and entry.source in (SOURCE_USER, SOURCE_SYSTEM)
         and entry.state is ConfigEntryState.LOADED
         and entry.disabled_by is None
@@ -41,7 +43,12 @@ def _pristine_panel(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         and not entry.pref_disable_polling
         and not entry.setup_lock.locked()
         and not dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        and not dr.async_child_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
         and not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        and not any(
+            getattr(issue, "config_entry_id", None) == entry.entry_id
+            for issue in ir.async_get(hass).issues.values()
+        )
     )
 
 
@@ -99,6 +106,7 @@ class _PanelLifecycle:
                     and entry.disabled_by is None
                     and entry.source != SOURCE_IGNORE
                     and not is_panel_entry(entry)
+                    and self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("platform_setup_complete")
                     for entry in entries
                 ):
                     return
@@ -140,6 +148,25 @@ def async_track_panel(hass: HomeAssistant) -> None:
         hass.async_create_task(tracker.retire(), "Circadian Pro check sidebar", eager_start=False)
 
     async_at_started(hass, started)
+
+
+@callback
+def async_defer_yaml_removal(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Wait for startup, then recheck the import before taking its setup lock."""
+    async def remove(hass: HomeAssistant) -> None:
+        if (
+            _TRACKER in hass.data
+            and not hass.is_stopping
+            and hass.config_entries.async_get_entry(entry.entry_id) is entry
+            and entry.domain == DOMAIN
+            and entry.source == SOURCE_IMPORT
+            and entry.disabled_by is None
+            and not is_panel_entry(entry)
+            and entry.unique_id not in hass.data.get(DOMAIN, {}).get("__yaml__", ())
+        ):
+            await hass.config_entries.async_remove(entry.entry_id)
+
+    async_at_started(hass, remove)
 
 
 async def async_profile_removed(hass: HomeAssistant) -> None:

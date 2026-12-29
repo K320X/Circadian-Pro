@@ -19,7 +19,7 @@ def panel_entry(unique_id="circadian_pro:panel"):
     return SimpleNamespace(
         entry_id="panel", unique_id=unique_id, title="Circadian Pro",
         data={"entry_type": "panel"}, options={}, source="system", disabled_by=None,
-        domain="circadian_pro", state="loaded", subentries={}, discovery_keys={},
+        domain="circadian_pro", state="loaded", subentries={}, discovery_keys={}, version=1, minor_version=1,
         pref_disable_new_entities=False, pref_disable_polling=False, setup_lock=asyncio.Lock(),
     )
 
@@ -224,6 +224,7 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.flows = []
         self.signals = []
         self.registries = {}
+        self.issues = {}
         self.hass = SimpleNamespace(
             config=SimpleNamespace(safe_mode=False, recovery_mode=False),
             data={}, is_stopping=False,
@@ -237,12 +238,15 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(
                 async_get=lambda hass: name,
                 async_entries_for_config_entry=lambda reg, key: self.registries.get((reg, key), []),
+                async_child_entries_for_config_entry=lambda reg, key: self.registries.get(("children", key), []),
             )
         ns = self.ns = flow_fixtures.production_namespace()
         ns.update({
             "asyncio": asyncio, "re": re, "callback": lambda f: f,
             "_TRACKER": "tracker", "SOURCE_USER": "user", "SOURCE_SYSTEM": "system",
-            "SOURCE_IGNORE": "ignore", "er": registry("entities"), "dr": registry("devices"),
+            "SOURCE_IGNORE": "ignore", "SOURCE_IMPORT": "import",
+            "er": registry("entities"), "dr": registry("devices"),
+            "ir": SimpleNamespace(async_get=lambda hass: SimpleNamespace(issues=self.issues)),
             "ConfigEntryState": SimpleNamespace(LOADED="loaded"),
             "ConfigEntryChange": SimpleNamespace(REMOVED="removed"),
             "SIGNAL_CONFIG_ENTRY_CHANGED": "changed",
@@ -251,6 +255,7 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         })
         flow_fixtures.load_nodes(ns, "panel_lifecycle.py", {
             "_pristine_panel", "_PanelLifecycle", "async_track_panel", "async_profile_removed",
+            "async_defer_yaml_removal",
         })
         flow_fixtures.load_nodes(ns, "__init__.py", {"async_remove_entry"})
 
@@ -269,6 +274,10 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def start(self, *entries):
         self.entries.extend(entries)
+        self.hass.data["circadian_pro"] = {
+            entry.entry_id: {"platform_setup_complete": True}
+            for entry in entries if entry.data.get("entry_type") != "panel"
+        }
         self.ns["async_track_panel"](self.hass)
         await self.drain()
 
@@ -304,6 +313,7 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ("unique_id", "something-else"), ("data", {"entry_type": "panel", "name": "Custom"}),
             ("options", {"custom": 1}), ("state", "setup_error"), ("disabled_by", "user"),
             ("pref_disable_polling", True), ("pref_disable_new_entities", True),
+            ("version", 2), ("minor_version", 2),
             ("subentries", {"a": {}}), ("discovery_keys", {"a": []}),
         ):
             with self.subTest(field=field):
@@ -318,9 +328,15 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.entries.pop()
         async with panel.setup_lock:
             await self.hass.data["tracker"].retire()
-        for registry in ("entities", "devices"):
+        for registry in ("entities", "devices", "children"):
             self.registries = {(registry, panel.entry_id): ["linked"]}
             await self.hass.data["tracker"].retire()
+        self.registries.clear()
+        self.issues["repair"] = SimpleNamespace(config_entry_id=panel.entry_id)
+        await self.hass.data["tracker"].retire()
+        self.issues.clear()
+        self.hass.data["circadian_pro"].clear()
+        await self.hass.data["tracker"].retire()
         self.assertEqual(self.removed, [])
 
     async def test_failed_or_reloading_profile_cannot_retire_anchor_until_success(self):
@@ -388,6 +404,25 @@ class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.entries.clear()
         await self.ns["async_profile_removed"](self.hass)
         self.assertFalse(self.removed or self.flows)
+
+    async def test_deferred_yaml_removal_rechecks_identity_and_declared_names(self):
+        entry = profile_entry()
+        entry.source = "import"
+        await self.start(entry)
+        pending = []
+        self.ns["async_at_started"] = lambda hass, f: pending.append(f)
+        self.hass.config_entries.async_get_entry = lambda key: self.entries[0]
+        for scenario in ("redeclared", "replaced", "disabled", "removed"):
+            self.ns["async_defer_yaml_removal"](self.hass, entry)
+            self.assertFalse(self.removed)
+            self.entries[:] = [deepcopy(entry) if scenario == "replaced" else entry]
+            self.hass.data["circadian_pro"]["__yaml__"] = (
+                {entry.unique_id} if scenario == "redeclared" else set()
+            )
+            entry.disabled_by = "user" if scenario == "disabled" else None
+            await pending.pop()(self.hass)
+            await self.drain()
+            self.assertEqual(self.removed, [entry.entry_id] if scenario == "removed" else [])
 
     async def test_failed_restore_is_logged_and_shutdown_cancellation_propagates(self):
         await self.start()

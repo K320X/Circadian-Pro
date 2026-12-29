@@ -35,7 +35,6 @@ from homeassistant.components.light import (
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
@@ -458,18 +457,6 @@ async def async_setup_entry(  # noqa: PLR0915
         data,
         config_entry,
     )
-    if (  # Skip deleted YAML config entries or first time YAML config entries
-        config_entry.source == SOURCE_IMPORT
-        and config_entry.unique_id not in data.get("__yaml__", set())
-    ):
-        _LOGGER.warning(
-            "Deleting CircadianPro switch '%s' because YAML"
-            " defined switch has been removed from YAML configuration",
-            config_entry.unique_id,
-        )
-        await hass.config_entries.async_remove(config_entry.entry_id)
-        return
-
     if (manager := data.get(ATTR_CIRCADIAN_PRO_MANAGER)) is None:
         manager = CircadianProManager(hass)
         data[ATTR_CIRCADIAN_PRO_MANAGER] = manager

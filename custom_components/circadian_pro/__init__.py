@@ -16,7 +16,7 @@ from .const import (
     DOMAIN,
     is_panel_entry,
 )
-from .panel_lifecycle import async_track_panel, async_profile_removed
+from .panel_lifecycle import async_profile_removed, async_track_panel
 
 PLATFORMS = ["switch"]
 
@@ -42,6 +42,10 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     await async_setup_frontend(hass)
     async_track_panel(hass)
     if DOMAIN in config:
+        # Record all declarations before starting concurrent import flows.
+        hass.data.setdefault(DOMAIN, {})["__yaml__"] = {
+            entry[CONF_NAME] for entry in config[DOMAIN]
+        }
         for entry in config[DOMAIN]:
             hass.async_create_task(
                 hass.config_entries.flow.async_init(
@@ -62,6 +66,15 @@ async def async_remove_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
 async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
     """Set up the component."""
     if is_panel_entry(config_entry):
+        return True
+    if (
+        config_entry.source == SOURCE_IMPORT
+        and config_entry.unique_id not in hass.data.get(DOMAIN, {}).get("__yaml__", ())
+    ):
+        # HA holds this entry's setup lock. Never await its removal here.
+        from .panel_lifecycle import async_defer_yaml_removal
+
+        async_defer_yaml_removal(hass, config_entry)
         return True
 
     from asyncio import CancelledError
@@ -138,6 +151,8 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     """Unload a config entry."""
     if is_panel_entry(config_entry):
         return True
+    if config_entry.entry_id not in hass.data.get(DOMAIN, {}):
+        return True  # A retired YAML profile never forwarded its platforms.
 
     from .calibration import async_stop_calibration_preview
 

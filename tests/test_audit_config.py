@@ -616,7 +616,7 @@ class ConfigAuditTests(unittest.TestCase):
                                          ("import", {"sleep_schedule_enabled": True}, "schedule"),
                                          ("user", {}, "disabled")):
             with self.subTest(source=source, legacy=legacy):
-                entry = SimpleNamespace(entry_id="profile", source=source,
+                entry = SimpleNamespace(entry_id="profile", source=source, unique_id="Bedroom",
                                         data={"name": "Bedroom", **(legacy if source == "import" else {})},
                                         options=dict(legacy if source == "user" else {}))
                 updates = []
@@ -633,7 +633,7 @@ class ConfigAuditTests(unittest.TestCase):
                     self.assertEqual(saved["sleep_activation_mode"], expected)
                     hass.data["circadian_pro"][config_entry.entry_id]["platform_setup_complete"] = True
 
-                hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(
+                hass = SimpleNamespace(data={"circadian_pro": {"__yaml__": {"Bedroom"}}}, config_entries=SimpleNamespace(
                     async_update_entry=update, async_forward_entry_setups=forward,
                 ))
                 with patch.dict(sys.modules, modules):
