@@ -1,12 +1,11 @@
 """Circadian Pro integration in Home-Assistant."""
 # Modified for Circadian Pro. See NOTICE and LICENSE-APACHE-2.0.txt.
 
-import logging
 from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_SYSTEM, ConfigEntry
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_SOURCE
 from homeassistant.core import HomeAssistant
 
@@ -17,19 +16,9 @@ from .const import (
     DOMAIN,
     is_panel_entry,
 )
+from .panel_lifecycle import async_track_panel, async_profile_removed
 
 PLATFORMS = ["switch"]
-_LOGGER = logging.getLogger(__name__)
-
-
-async def _async_ensure_panel_entry(hass: HomeAssistant) -> None:
-    """Create the sidebar anchor independently of integration setup."""
-    try:
-        await hass.config_entries.flow.async_init(
-            DOMAIN, context={CONF_SOURCE: SOURCE_SYSTEM},
-        )
-    except Exception:
-        _LOGGER.exception("Could not create the Circadian Pro panel entry")
 
 
 def _all_unique_names(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -51,13 +40,7 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     from .frontend import async_setup_frontend
 
     await async_setup_frontend(hass)
-    # Older installations only contain profiles. Keep a separate anchor so
-    # deleting the last profile does not remove the sidebar after a restart.
-    # Do not await its setup from inside the integration's own setup task.
-    if not any(is_panel_entry(entry) for entry in hass.config_entries.async_entries(DOMAIN)):
-        hass.async_create_task(
-            _async_ensure_panel_entry(hass),
-        )
+    async_track_panel(hass)
     if DOMAIN in config:
         for entry in config[DOMAIN]:
             hass.async_create_task(
@@ -68,6 +51,12 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
                 ),
             )
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    """Keep the sidebar when an administrator deletes the last enabled profile."""
+    if not is_panel_entry(config_entry) and config_entry.disabled_by is None:
+        await async_profile_removed(hass)
 
 
 async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:

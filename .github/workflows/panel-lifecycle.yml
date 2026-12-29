@@ -1,0 +1,45 @@
+name: Home Assistant panel lifecycle
+
+on:
+  push:
+    paths:
+      - 'custom_components/circadian_pro/**'
+      - 'tests/ha_panel_lifecycle.py'
+      - '.github/workflows/panel-lifecycle.yml'
+  pull_request:
+    paths:
+      - 'custom_components/circadian_pro/**'
+      - 'tests/ha_panel_lifecycle.py'
+      - '.github/workflows/panel-lifecycle.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: panel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: '2026.10.0'
+            digest: 'sha256:1b64d38f38d922bf9d59336451fd6453e1d614f934456af4ee3d2a51061be3a4'
+          - core: '2026.12.3'
+            digest: 'sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae'
+    name: Core ${{ matrix.core }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run isolated Home Assistant restarts with synthetic profiles
+        run: |
+          docker run --rm --network none --cap-drop ALL \
+            --volume "$GITHUB_WORKSPACE:/project:ro" --workdir /project \
+            --entrypoint python "ghcr.io/home-assistant/home-assistant@${{ matrix.digest }}" \
+            -u tests/ha_panel_lifecycle.py "${{ matrix.core }}"

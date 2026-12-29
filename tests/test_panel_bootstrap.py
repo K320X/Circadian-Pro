@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 import json
-import logging
+import re
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
@@ -18,7 +18,9 @@ import test_audit_config as audit_fixtures
 def panel_entry(unique_id="circadian_pro:panel"):
     return SimpleNamespace(
         entry_id="panel", unique_id=unique_id, title="Circadian Pro",
-        data={"entry_type": "panel"}, options={}, source="system",
+        data={"entry_type": "panel"}, options={}, source="system", disabled_by=None,
+        domain="circadian_pro", state="loaded", subentries={}, discovery_keys={},
+        pref_disable_new_entities=False, pref_disable_polling=False, setup_lock=asyncio.Lock(),
     )
 
 
@@ -26,6 +28,7 @@ def profile_entry(name="Bedroom"):
     return SimpleNamespace(
         entry_id=f"profile-{name}", unique_id=name, title=name,
         data={"name": name}, options={"lights": ["light.bedroom"]}, source="user",
+        domain="circadian_pro", state="loaded", disabled_by=None,
     )
 
 
@@ -77,6 +80,17 @@ class PanelBootstrapFlowTests(unittest.TestCase):
             self.immediate(flow.async_step_panel())
         self.assertEqual(caught.exception.reason, "already_in_progress")
         self.assertEqual(flow.created_entries, [])
+
+    def test_restore_when_all_profiles_disabled_never_opens_a_profile_form(self):
+        profile = profile_entry()
+        profile.disabled_by = "user"
+        request = {"entry_type": "panel"}
+        flow = self.Flow([profile])
+        self.assertEqual(self.immediate(flow.async_step_user(request))["data"], request)
+        for existing in (profile_entry("New"), panel_entry()):
+            flow = self.Flow([profile, existing])
+            self.assertEqual(self.immediate(flow.async_step_user(request))["type"], "abort")
+            self.assertEqual(flow.created_entries, [])
 
     def test_duplicate_menu_hides_panel_and_rejects_forged_targets(self):
         panel = panel_entry()
@@ -130,11 +144,9 @@ class PanelBootstrapLifecycleTests(unittest.TestCase):
         fixture = audit_fixtures.ConfigAuditTests()
         fixture.setUp()
         self.namespace, self.modules = fixture.lifecycle()
-        self.namespace.update({
-            "SOURCE_SYSTEM": "system", "CONF_SOURCE": "source",
-            "_LOGGER": logging.getLogger("circadian_pro.bootstrap_tests"),
-        })
-        flow_fixtures.load_nodes(self.namespace, "__init__.py", {"async_setup", "_async_ensure_panel_entry"})
+        self.tracked = []
+        self.namespace.update({"CONF_SOURCE": "source", "async_track_panel": self.tracked.append})
+        flow_fixtures.load_nodes(self.namespace, "__init__.py", {"async_setup"})
         self.frontend_calls = []
 
         async def frontend(hass):
@@ -145,7 +157,7 @@ class PanelBootstrapLifecycleTests(unittest.TestCase):
         self.modules["audit_config_package.frontend"] = frontend_module
         self.immediate = flow_fixtures.immediate
 
-    def test_legacy_setup_schedules_anchor_preserves_profiles_and_does_not_wait(self):
+    def test_legacy_setup_registers_tracker_without_scheduling_a_system_entry(self):
         profile = profile_entry()
         before = deepcopy(profile)
         tasks = []
@@ -162,9 +174,8 @@ class PanelBootstrapLifecycleTests(unittest.TestCase):
             self.assertTrue(self.immediate(self.namespace["async_setup"](hass, {})))
         self.assertEqual(self.frontend_calls, [hass])
         self.assertEqual(calls, [])  # No nested await of entry setup.
-        self.assertEqual(len(tasks), 1)
-        self.immediate(tasks.pop())
-        self.assertEqual(calls, [("circadian_pro", {"context": {"source": "system"}})])
+        self.assertEqual(tasks, [])
+        self.assertEqual(self.tracked, [hass])
         self.assertEqual(profile, before)
 
     def test_restart_with_only_panel_registers_sidebar_without_creating_another_entry(self):
@@ -178,6 +189,7 @@ class PanelBootstrapLifecycleTests(unittest.TestCase):
 
     def test_anchor_setup_and_unload_do_not_touch_profile_runtime_or_configuration(self):
         panel = panel_entry()
+        del panel.setup_lock
         before = deepcopy(panel)
         # No attributes at all: any runtime/configuration access is a failure.
         hass = SimpleNamespace()
@@ -203,23 +215,192 @@ class PanelBootstrapLifecycleTests(unittest.TestCase):
         self.assertEqual(calls, ["rebuild", "disable"])
         self.assertNotIn("circadian_pro", hass.data)
 
-    def test_background_bootstrap_failure_is_logged_without_failing_loaded_profiles(self):
-        async def init(*args, **kwargs):
-            raise RuntimeError("storage failed")
 
-        hass = SimpleNamespace(config_entries=SimpleNamespace(flow=SimpleNamespace(async_init=init)))
-        with self.assertLogs("circadian_pro.bootstrap_tests", level="ERROR") as captured:
-            self.immediate(self.namespace["_async_ensure_panel_entry"](hass))
-        self.assertIn("Could not create the Circadian Pro panel entry", captured.output[0])
+class PanelLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.entries = []
+        self.tasks = []
+        self.removed = []
+        self.flows = []
+        self.signals = []
+        self.registries = {}
+        self.hass = SimpleNamespace(
+            config=SimpleNamespace(safe_mode=False, recovery_mode=False),
+            data={}, is_stopping=False,
+            config_entries=SimpleNamespace(
+                async_entries=self.list_entries, async_remove=self.remove,
+                flow=SimpleNamespace(async_init=self.create),
+            ),
+            async_create_task=self.defer,
+        )
+        def registry(name):
+            return SimpleNamespace(
+                async_get=lambda hass: name,
+                async_entries_for_config_entry=lambda reg, key: self.registries.get((reg, key), []),
+            )
+        ns = self.ns = flow_fixtures.production_namespace()
+        ns.update({
+            "asyncio": asyncio, "re": re, "callback": lambda f: f,
+            "_TRACKER": "tracker", "SOURCE_USER": "user", "SOURCE_SYSTEM": "system",
+            "SOURCE_IGNORE": "ignore", "er": registry("entities"), "dr": registry("devices"),
+            "ConfigEntryState": SimpleNamespace(LOADED="loaded"),
+            "ConfigEntryChange": SimpleNamespace(REMOVED="removed"),
+            "SIGNAL_CONFIG_ENTRY_CHANGED": "changed",
+            "async_at_started": lambda hass, f: f(hass),
+            "async_dispatcher_connect": lambda hass, event, f: self.signals.append(f),
+        })
+        flow_fixtures.load_nodes(ns, "panel_lifecycle.py", {
+            "_pristine_panel", "_PanelLifecycle", "async_track_panel", "async_profile_removed",
+        })
+        flow_fixtures.load_nodes(ns, "__init__.py", {"async_remove_entry"})
+
+    def list_entries(self, domain, include_ignore=True, include_disabled=True):
+        return [e for e in self.entries if e.domain == domain
+                and (include_ignore or e.source != "ignore")
+                and (include_disabled or e.disabled_by is None)]
+
+    def defer(self, coro, name, *, eager_start):
+        self.assertFalse(eager_start)
+        self.tasks.append(coro)
+
+    async def drain(self):
+        while self.tasks:
+            await self.tasks.pop(0)
+
+    async def start(self, *entries):
+        self.entries.extend(entries)
+        self.ns["async_track_panel"](self.hass)
+        await self.drain()
+
+    async def remove(self, key):
+        entry = next(e for e in self.entries if e.entry_id == key)
+        self.entries.remove(entry)
+        self.removed.append(key)
+        await self.ns["async_remove_entry"](self.hass, entry)
+        self.signals[0](self.ns["ConfigEntryChange"].REMOVED, entry)
+
+    async def create(self, domain, **kwargs):
+        self.flows.append((domain, kwargs))
+        panel = panel_entry()
+        panel.source = kwargs["context"]["source"]
+        self.entries.append(panel)
+        self.signals[0]("updated", panel)
+
+    async def test_only_empty_helper_is_removed_with_four_loaded_profiles(self):
+        profiles = [profile_entry(name) for name in ("Kitchen", "Desk", "Circadian Pro", "Bedroom")]
+        before = deepcopy(profiles)
+        await self.start(panel_entry(), *profiles)
+        self.ns["async_track_panel"](self.hass)
+        self.assertEqual(len(self.signals), 1)
+        self.assertEqual(self.removed, ["panel"])
+        self.assertEqual(self.entries, before)
+        self.assertEqual(self.flows, [])
+
+    async def test_preserve_customized_ambiguous_disabled_and_busy_entries(self):
+        profile = profile_entry()
+        await self.start(profile)
+        for field, value in (
+            ("title", "Personal panel"), ("source", "import"), ("source", "ignore"),
+            ("unique_id", "something-else"), ("data", {"entry_type": "panel", "name": "Custom"}),
+            ("options", {"custom": 1}), ("state", "setup_error"), ("disabled_by", "user"),
+            ("pref_disable_polling", True), ("pref_disable_new_entities", True),
+            ("subentries", {"a": {}}), ("discovery_keys", {"a": []}),
+        ):
+            with self.subTest(field=field):
+                panel = panel_entry()
+                setattr(panel, field, value)
+                self.entries[:] = [profile, panel]
+                await self.hass.data["tracker"].retire()
+                self.assertEqual(self.removed, [])
+        panel = panel_entry()
+        self.entries[:] = [profile, panel, panel_entry("circadian_pro:panel:panel")]
+        await self.hass.data["tracker"].retire()
+        self.entries.pop()
+        async with panel.setup_lock:
+            await self.hass.data["tracker"].retire()
+        for registry in ("entities", "devices"):
+            self.registries = {(registry, panel.entry_id): ["linked"]}
+            await self.hass.data["tracker"].retire()
+        self.assertEqual(self.removed, [])
+
+    async def test_failed_or_reloading_profile_cannot_retire_anchor_until_success(self):
+        profile = profile_entry()
+        profile.state = "setup_error"
+        await self.start(profile, panel_entry())
+        for state in ("setup_retry", "not_loaded", "setup_in_progress", "loaded", "loaded"):
+            profile.state = state
+            self.signals[0]("updated", profile)
+        self.assertEqual(len(self.tasks), 1)
+        self.assertFalse(self.removed)
+        await self.drain()
+        self.assertEqual(self.removed, ["panel"])
+        profile.state = "not_loaded"
+        self.signals[0]("updated", profile)
+        await self.drain()
+        self.assertFalse(self.flows)
+
+    async def test_disable_then_enable_last_profile_and_deliberate_uninstall(self):
+        left, right = profile_entry("Left"), profile_entry("Right")
+        await self.start(left, right)
+        for profile in (left, right):
+            profile.disabled_by = "user"
+            self.signals[0]("updated", profile)
+            self.signals[0]("updated", profile)
+            await self.drain()
+            self.assertEqual(len(self.flows), int(profile is right))
+        self.assertEqual(self.flows[0], ("circadian_pro", {
+            "context": {"source": "user"}, "data": {"entry_type": "panel"},
+        }))
+        right.disabled_by = None
+        self.signals[0]("updated", right)
+        await self.drain()
+        self.assertEqual(self.entries, [left, right])
+        await self.remove(right.entry_id)
+        self.assertEqual(self.entries[-1].data, {"entry_type": "panel"})
+        await self.remove("panel")
+        await self.remove(left.entry_id)
+        await self.drain()
+        self.assertEqual(self.entries, [])
+        self.assertEqual(len(self.flows), 2)
+
+    async def test_recheck_rapid_disable_and_competing_profile_deletions(self):
+        entry = profile_entry()
+        await self.start(entry)
+        entry.disabled_by = "user"
+        self.signals[0]("updated", entry)
+        entry.disabled_by = None
+        self.signals[0]("updated", entry)
+        await self.drain()
+        self.assertEqual(self.flows, [])
+        self.entries.clear()
+        await asyncio.gather(*(self.ns["async_profile_removed"](self.hass) for _ in range(3)))
+        await self.drain()
+        self.assertEqual(len(self.flows), 1)
+
+    async def test_no_writes_in_recovery_safe_mode_or_shutdown(self):
+        for field in ("recovery_mode", "safe_mode"):
+            setattr(self.hass.config, field, True)
+            await self.start()
+            self.assertEqual(self.signals, [])
+            setattr(self.hass.config, field, False)
+        self.hass.is_stopping = True
+        await self.start(profile_entry(), panel_entry())
+        self.entries.clear()
+        await self.ns["async_profile_removed"](self.hass)
+        self.assertFalse(self.removed or self.flows)
+
+    async def test_failed_restore_is_logged_and_shutdown_cancellation_propagates(self):
+        await self.start()
+        async def fail(*args, **kwargs):
+            raise failure
+        self.hass.config_entries.flow.async_init = fail
+        failure = RuntimeError("storage failed")
+        with self.assertLogs(self.ns["_LOGGER"], level="ERROR") as captured:
+            await self.ns["async_profile_removed"](self.hass)
         self.assertIn("storage failed", captured.output[0])
-
-    def test_background_bootstrap_propagates_shutdown_cancellation(self):
-        async def init(*args, **kwargs):
-            raise asyncio.CancelledError()
-
-        hass = SimpleNamespace(config_entries=SimpleNamespace(flow=SimpleNamespace(async_init=init)))
+        failure = asyncio.CancelledError()
         with self.assertRaises(asyncio.CancelledError):
-            self.immediate(self.namespace["_async_ensure_panel_entry"](hass))
+            await self.ns["async_profile_removed"](self.hass)
 
 
 if __name__ == "__main__":

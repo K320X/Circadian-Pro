@@ -145,6 +145,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
         """Handle the initial step."""
+        if user_input == {CONF_ENTRY_TYPE: ENTRY_TYPE_PANEL}:
+            # Restoring the panel after the user removes/disables a profile
+            # must never open a name form or replace a newly added profile.
+            if any(entry.disabled_by is None for entry in self._async_current_entries()):
+                return self.async_abort(reason="panel_already_configured")
+            return await self.async_step_panel()
         if user_input is None:
             entries = self._async_current_entries()
             if not entries:
@@ -159,7 +165,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_panel(self, user_input: dict[str, Any] | None = None):
         """Activate the sidebar without asking for or creating a light profile."""
-        entries = self._async_current_entries()
+        entries = self._async_current_entries(include_ignore=True)
         if any(is_panel_entry(entry) for entry in entries):
             return self.async_abort(reason="panel_already_configured")
 

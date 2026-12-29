@@ -669,7 +669,8 @@ class ApiTests(unittest.TestCase):
         source = ast.parse((COMPONENT / "__init__.py").read_text(encoding="utf-8"))
         function = next(node for node in source.body if getattr(node, "name", None) == "async_setup")
         namespace = {"__name__": "calibration_api_tests_package", "__package__": "calibration_api_tests_package", "DOMAIN": "circadian_pro",
-                     "CONF_ENTRY_TYPE": "entry_type", "ENTRY_TYPE_PANEL": "panel"}
+                     "CONF_ENTRY_TYPE": "entry_type", "ENTRY_TYPE_PANEL": "panel",
+                     "async_track_panel": lambda hass: None}
         load_nodes(namespace, "const.py", {"is_panel_entry"})
         self.entry.data = {"name": "Profile A"}
         self.entries["panel"] = SimpleNamespace(domain="circadian_pro", data={"entry_type": "panel"})

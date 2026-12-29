@@ -173,7 +173,7 @@ class ConfigCreationTests(unittest.TestCase):
                 self.created_entries = []
                 self.hass = SimpleNamespace(config_entries=SimpleNamespace(async_get_entry=lambda entry_id: next((entry for entry in self.entries if entry.entry_id == entry_id), None)))
 
-            def _async_current_entries(self):
+            def _async_current_entries(self, include_ignore=None):
                 return self.entries
 
             async def async_set_unique_id(self, name):
