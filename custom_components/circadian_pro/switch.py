@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import homeassistant.util.dt as dt_util
 import voluptuous as vol
+from astral import LocationInfo
+from astral.location import Location
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
@@ -47,7 +49,6 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PARAMS,
     EVENT_CALL_SERVICE,
-    EVENT_HOMEASSISTANT_STARTED,
     EVENT_STATE_CHANGED,
     SERVICE_TOGGLE,
     SERVICE_TURN_OFF,
@@ -76,7 +77,8 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.sun import get_astral_location
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.sun import get_astral_observer
 from homeassistant.util import slugify
 from homeassistant.util.color import (
     color_temperature_to_rgb,
@@ -192,7 +194,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import async_generate_entity_id
-from homeassistant.helpers.typing import NoEventData, VolDictType
+from homeassistant.helpers.typing import VolDictType
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -1318,7 +1320,10 @@ class CircadianProSwitch(SwitchEntity, RestoreEntity):
             )
             self._multi_light_intercept = False
         self._expand_light_groups(rebuild=True)  # updates manual control timers
-        location, _ = get_astral_location(self.hass)
+        observer = get_astral_observer(self.hass)
+        location = Location(LocationInfo(
+            "", "", str(self.hass.config.time_zone), observer.latitude, observer.longitude,
+        ))
 
         self._sleep_activation_mode = str(
             data.get(CONF_SLEEP_ACTIVATION_MODE, DEFAULT_SLEEP_ACTIVATION_MODE)
@@ -1391,11 +1396,9 @@ class CircadianProSwitch(SwitchEntity, RestoreEntity):
         if self.hass.is_running:
             await self._setup_listeners()
         else:
-            remove_start_listener = self.hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STARTED,
-                self._setup_listeners,
-            )
-            self.async_on_remove(remove_start_listener)
+            # The cancellation returned by async_at_started becomes a no-op
+            # once HA has fired the event. Unloading later is safe.
+            self.async_on_remove(async_at_started(self.hass, self._setup_listeners))
         last_state: State | None = await self.async_get_last_state()
         is_new_entry = last_state is None  # newly added to HA
         if is_new_entry or last_state.state == STATE_ON:  # type: ignore[union-attr]
@@ -1414,7 +1417,7 @@ class CircadianProSwitch(SwitchEntity, RestoreEntity):
         if (changed or rebuild) and self in self.manager.switches:
             self.manager.rebuild_lights()
 
-    async def _setup_listeners(self, _: Event[NoEventData] | None = None) -> None:
+    async def _setup_listeners(self, _: HomeAssistant | None = None) -> None:
         _LOGGER.debug("%s: Called '_setup_listeners'", self._name)
         if not self.is_on or not self.hass.is_running:
             _LOGGER.debug("%s: Cancelled '_setup_listeners'", self._name)

@@ -37,6 +37,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Fetch the unmodified 0.21.32 integration for upgrade and rollback
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: 5f606fc8a162041c309e5f21438f83a3fe11d725
+          path: previous-release
+          sparse-checkout: custom_components
       - name: Run isolated Home Assistant restarts with synthetic profiles
         run: |
           docker run --rm --network none --cap-drop ALL \

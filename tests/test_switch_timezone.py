@@ -7,7 +7,10 @@ import unittest
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
-from test_audit_lighting import FixedAstral, load_module
+from astral import LocationInfo, Observer
+from astral.location import Location
+
+from test_audit_lighting import load_module
 from test_calibration_flow import production_namespace
 from test_color_temperature_bounds import load_functions
 
@@ -29,7 +32,8 @@ class SwitchTimezoneTests(unittest.TestCase):
             zoneinfo=SimpleNamespace(ZoneInfo=Mock(side_effect=AssertionError(
                 "Switch callbacks must not load timezone files"
             ))),
-            get_astral_location=lambda hass: (FixedAstral(), 0),
+            get_astral_observer=lambda hass: Observer(hass.config.latitude, hass.config.longitude, 50),
+            Location=Location, LocationInfo=LocationInfo,
             SunLightSettings=self.color.SunLightSettings,
             validate=lambda *, config_entry, service_data, defaults: deepcopy(service_data),
         )
@@ -38,7 +42,7 @@ class SwitchTimezoneTests(unittest.TestCase):
             "_set_changeable_settings", "_within_sleep_window", "_effective_sleep_state",
         }, "CircadianProSwitch")
         self.switch = SimpleNamespace(
-            hass=SimpleNamespace(config=SimpleNamespace(time_zone=self.zone.key)),
+            hass=SimpleNamespace(config=SimpleNamespace(time_zone=self.zone.key, latitude=51.5, longitude=-0.1)),
             _name="Bedroom", lights=[], _expand_light_groups=lambda **kwargs: None,
             sleep_mode_switch=SimpleNamespace(is_on=False),
         )
@@ -64,6 +68,9 @@ class SwitchTimezoneTests(unittest.TestCase):
         self.configure()
         sun = self.switch._sun_light_settings.sun
         self.assertIs(sun.timezone, self.zone)
+        self.assertEqual(sun.astral_location.latitude, 51.5)
+        self.assertEqual(sun.astral_location.longitude, -0.1)
+        self.assertEqual(sun.astral_location.timezone, self.zone.key)
         for day, utc_hour in ((dt.date(2026, 3, 28), 7), (dt.date(2026, 3, 29), 6),
                               (dt.date(2026, 10, 24), 6), (dt.date(2026, 10, 25), 7)):
             with self.subTest(day=day):

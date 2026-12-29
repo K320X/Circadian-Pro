@@ -122,7 +122,7 @@ def load_switches():
             classes.append(node)
     namespace = {
         "SwitchEntity": SwitchEntity, "RestoreEntity": RestoreEntity,
-        "STATE_ON": "on", "EVENT_HOMEASSISTANT_STARTED": "started",
+        "STATE_ON": "on", "async_at_started": lambda hass, f: hass.bus.async_listen_once("started", f),
         "_LOGGER": logging.getLogger(__name__),
         "is_on": lambda hass, entity_id: hass.states.get(entity_id, State(entity_id, "off")).state == "on",
     }

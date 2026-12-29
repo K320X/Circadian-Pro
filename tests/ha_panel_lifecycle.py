@@ -21,7 +21,26 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 DOMAIN = "circadian_pro"
 PANEL = "circadian-pro-calibration"
-PHASES = ("activate", "create", "upgrade", "disable", "enable", "remove", "uninstall", "verify")
+PHASES = (
+    ("legacy", "upgrade", "rollback", "upgrade"),
+    ("activate", "create", "disable", "enable", "remove", "uninstall", "verify"),
+    ("yaml", "yaml_restart", "yaml_removed"),
+)
+LEGACY = {"legacy", "rollback"}
+
+
+class CheckLogs(logging.Handler):
+    """Treat errors reported by HA in background jobs as test failures."""
+
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.failures = []
+
+    def emit(self, record):
+        if record.levelno >= logging.ERROR or (
+            step not in LEGACY and DOMAIN in record.getMessage() and "deprecated" in record.getMessage().lower()
+        ):
+            self.failures.append(record.getMessage())
 
 
 def snapshot(hass):
@@ -62,17 +81,27 @@ async def phase(hass, name, baseline):
         assert not entries() and DOMAIN not in manager.async_domains()
         assert PANEL not in hass.data.get(frontend.DATA_PANELS, {})
         return
-    if name == "activate":
+    if name in ("activate", "legacy"):
         assert not entries()
-        result = await manager.flow.async_init(DOMAIN, context={"source": "user"})
+        source = "system" if name == "legacy" else "user"
+        result = await manager.flow.async_init(DOMAIN, context={"source": source})
         assert result["type"] == "create_entry", result
         await hass.async_block_till_done()
         sidebar()
-        assert entries() == [panel_entry()]
-        return
+        if name == "activate":
+            assert entries() == [panel_entry()]
+            return
     sidebar()
-    if name == "create":
-        assert entries() == [panel_entry()]
+    if name in ("yaml", "yaml_restart", "yaml_removed"):
+        if name == "yaml_removed":
+            assert entries() == [panel_entry()]
+        else:
+            assert len(entries()) == 1 and entries()[0].source == "import"
+            assert len(snapshot(hass)) == 1
+        return
+    if name in ("create", "legacy"):
+        if name == "create":
+            assert entries() == [panel_entry()]
         for title in ("Kitchen", "Reading", "Hall", "Office"):
             result = await manager.flow.async_init(DOMAIN, context={"source": "user"})
             if result.get("step_id") == "menu":
@@ -85,8 +114,9 @@ async def phase(hass, name, baseline):
             manager.async_update_entry(entry, options={**entry.options, "cal_rgb_warm_g": 82})
             assert await manager.async_reload(entry.entry_id)
             await hass.async_block_till_done()
-            assert all(e.data.get("entry_type") != "panel" for e in entries())
-        assert len(entries()) == 4
+            if name == "create":
+                assert all(e.data.get("entry_type") != "panel" for e in entries())
+        assert len(entries()) == 4 + int(name == "legacy")
         sidebar()
         # Turn one master off. This is different from disabling a configuration entry.
         switch = next(e for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
@@ -94,16 +124,18 @@ async def phase(hass, name, baseline):
         await hass.services.async_call("switch", "turn_off", {"entity_id": switch.entity_id}, blocking=True)
         await hass.async_block_till_done()
         assert hass.states.get(switch.entity_id).state == "off"
-        assert len(entries()) == 4
+        if name == "legacy":
+            assert any(e.source == "system" and e.data == {"entry_type": "panel"} for e in entries())
+        else:
+            assert len(entries()) == 4
         return snapshot(hass)
+    if name == "rollback":
+        assert len(entries()) == 5 and snapshot(hass) == baseline
+        assert any(e.source == "system" and e.data == {"entry_type": "panel"} for e in entries())
+        return
     if name == "upgrade":
         assert snapshot(hass) == baseline and len(entries()) == 4
-        # Reproduce the system-owned panel row left by 0.21.26–0.21.32.
-        result = await manager.flow.async_init(DOMAIN, context={"source": "system"})
-        assert result["type"] == "create_entry", result
-        await hass.async_block_till_done()
-        assert manager.async_get_entry(result["result"].entry_id) is None
-        assert snapshot(hass) == baseline and len(entries()) == 4
+        assert not any(e.source == "system" for e in entries())
     elif name == "disable":
         assert snapshot(hass) == baseline and len(entries()) == 4
         for index, entry in enumerate(entries()):
@@ -147,6 +179,8 @@ async def run(folder, name, baseline):
     config = {"homeassistant": {"time_zone": "UTC", "unit_system": "metric",
                                "latitude": 0.0, "longitude": 0.0, "elevation": 0},
               "http": {"server_host": ["127.0.0.1"]}}
+    if name in ("yaml", "yaml_restart"):
+        config[DOMAIN] = [{"name": "YAML profile", "lights": []}]
     try:
         assert await bootstrap.async_from_config_dict(config, hass) is hass
         await hass.async_start()
@@ -159,17 +193,24 @@ async def run(folder, name, baseline):
 if __name__ == "__main__":
     assert __version__ == sys.argv[1]
     if len(sys.argv) == 2:
-        with TemporaryDirectory() as temp:
-            (Path(temp) / "custom_components").symlink_to(Path.cwd() / "custom_components")
-            for step in PHASES:
-                print(f"Core {__version__} / {step}", flush=True)
-                subprocess.run([sys.executable, "-u", __file__, __version__, temp, step],
-                               check=True, timeout=70)
+        for scenario in PHASES:
+            with TemporaryDirectory() as temp:
+                link = Path(temp) / "custom_components"
+                for step in scenario:
+                    root = Path.cwd() / "previous-release" if step in LEGACY else Path.cwd()
+                    link.symlink_to(root / "custom_components")
+                    print(f"Core {__version__} / {step}", flush=True)
+                    subprocess.run([sys.executable, "-u", __file__, __version__, temp, step],
+                                   check=True, timeout=55)
+                    link.unlink()
     else:
         logging.basicConfig(level=logging.WARNING)
+        checks = CheckLogs()
+        logging.getLogger().addHandler(checks)
         directory, step = Path(sys.argv[2]), sys.argv[3]
         path = directory / "profiles.json"
         result = asyncio.run(run(directory, step, json.loads(path.read_text()) if path.exists() else {}))
+        assert not checks.failures, checks.failures
         if result is not None:
             path.write_text(json.dumps(result))
         print(f"Passed {step}")
